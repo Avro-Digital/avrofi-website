@@ -1,0 +1,2267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>How the AVRO Exchange works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    /* Page surfaces (light — matches avrofi.com, with stronger contrast) */
+    --bg: #FFFFFF;
+    --bg-section: #E2E6EC;       /* strong grey alt-section */
+    --bg-card: #FFFFFF;
+    --bg-elev: #D6DBE2;          /* stage-tinted — distinctly grey */
+    --bg-input: #F3F4F6;
+
+    /* Dark "display" surface for the canvas / terminal widgets.
+       The canvas drawing code has hardcoded dark-theme colors, so interactive
+       widgets sit on these deliberate dark cards as editorial displays. */
+    --bg-display: #0F172A;
+    --bg-display-2: #111827;
+    --border-display: #1F2937;
+    --border-display-soft: #374151;
+
+    /* Borders — strong for high-contrast boxes */
+    --border: #B8BEC7;
+    --border-strong: #8B93A0;
+
+    /* Text on light */
+    --text: #111827;
+    --text-dim: #6B7280;
+    --text-mute: #9CA3AF;
+
+    /* Text on dark */
+    --text-inv: #F9FAFB;
+    --text-inv-dim: #9CA3AF;
+    --text-inv-mute: #6B7280;
+
+    /* Brand + accents */
+    --accent: #111827;         /* site primary (solid dark button) */
+    --accent-hover: #1F2937;
+    --accent-text: #FFFFFF;
+    --link: #2563EB;
+    --link-hover: #1D4ED8;
+    --buy: #059669;            /* success green — dominant on dark canvas */
+    --buy-on-dark: #21c07a;    /* original canvas green (unchanged for canvas JS) */
+    --sell: #DC2626;
+    --sell-on-dark: #f05d5e;
+    --amber: #D97706;
+    --amber-on-dark: #f5a623;
+    --info: #2563EB;
+    --info-on-dark: #2b7fff;
+
+    /* Shape */
+    --radius-sm: 6px;
+    --radius: 10px;
+    --radius-lg: 14px;
+    --radius-pill: 9999px;
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.08), 0 8px 24px rgba(15, 23, 42, 0.12);
+    --shadow-card-hover: 0 4px 8px rgba(15, 23, 42, 0.12), 0 16px 40px rgba(15, 23, 42, 0.16);
+
+    /* Type */
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+
+    /* Transition */
+    --t-fast: 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+    --t-default: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 16px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+  a { color: var(--link); text-decoration: none; transition: color var(--t-fast); }
+  a:hover { color: var(--link-hover); text-decoration: underline; }
+  h1, h2, h3, h4 { font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
+  h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.1; margin: 0 0 1rem; }
+  h2 { font-size: clamp(1.5rem, 2.6vw, 1.875rem); line-height: 1.25; margin: 0 0 0.75rem; }
+  h3 { font-size: 1rem; margin: 0 0 0.5rem; }
+  p { color: var(--text-dim); margin: 0.5rem 0 1rem; line-height: 1.65; }
+  p.lead { color: var(--text); font-size: 1.25rem; font-weight: 400; }
+  strong { color: var(--text); font-weight: 600; }
+  code {
+    font-family: var(--mono); font-size: 0.88em;
+    color: var(--text); background: var(--bg-elev);
+    padding: 2px 6px; border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+  }
+
+  .container { max-width: 1100px; margin: 0 auto; padding: 0 1.5rem; }
+  @media (min-width: 768px) { .container { padding: 0 2rem; } }
+
+  /* Sections — alternating white / solid grey bands for strong rhythm */
+  .section { padding: 3rem 0 4rem; position: relative; }
+  @media (min-width: 768px) { .section { padding: 3.5rem 0 5.5rem; } }
+  .section:nth-of-type(odd) { background: var(--bg-card); }
+  .section:nth-of-type(even) { background: var(--bg-section); }
+  .section + .section { border-top: 1px solid var(--border); }
+  .section.hero + .section { border-top: none; }
+
+  /* ------- Stage — tinted frame that holds feature content ------- */
+  .stage {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem;
+    box-shadow: var(--shadow-card);
+  }
+  /* On an odd (white) section, stage-tinted uses grey so white inner cards pop.
+     On an even (grey) section, stage-tinted uses a DEEPER grey so the contrast still holds. */
+  .stage-tinted {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem;
+  }
+  .section:nth-of-type(even) .stage-tinted {
+    background: #CED4DC;
+    border-color: #A8B0BB;
+  }
+  @media (min-width: 768px) {
+    .stage, .stage-tinted { padding: 2.25rem; }
+  }
+  @media (max-width: 640px) {
+    .stage, .stage-tinted { padding: 1rem; border-radius: var(--radius); }
+    .container { padding: 0 1rem; }
+    .panel { padding: 1rem; }
+  }
+
+  /* Interactive-affordance pill, sits on h2 of interactive sections */
+  .try-it {
+    display: inline-flex; align-items: center; gap: 0.375rem;
+    margin-left: 0.75rem;
+    padding: 0.25rem 0.625rem;
+    border-radius: var(--radius-pill);
+    background: rgba(37,99,235,0.10);
+    color: var(--info);
+    font-size: 0.6875rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.08em;
+    vertical-align: middle;
+  }
+  .try-it::before {
+    content: '';
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--info);
+    animation: tryItPulse 2s ease-in-out infinite;
+  }
+  @keyframes tryItPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.5; transform: scale(0.85); }
+  }
+
+  /* Callout / note box */
+  .note {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--text-dim);
+    border-radius: var(--radius);
+    padding: 1rem 1.25rem;
+    color: var(--text-dim);
+    font-size: 0.9375rem;
+    line-height: 1.65;
+  }
+  .note strong { color: var(--text); }
+
+  /* Hero — overrides odd/even; dark gradient like site Landing hero */
+  .section.hero {
+    padding: 7rem 0 5rem;
+    position: relative;
+    overflow: hidden;
+    background-color: #111827;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px),
+      linear-gradient(135deg, #111827 0%, #1e293b 50%, #0f172a 100%);
+    background-size: 48px 48px, 48px 48px, 200% 200%;
+    animation: heroGradient 8s ease-out 1 both;
+    color: var(--text-inv);
+  }
+  @keyframes heroGradient {
+    from { background-position: 0 0, 0 0, 0% 50%; }
+    to   { background-position: 0 0, 0 0, 100% 50%; }
+  }
+  .section.hero::after {
+    content: '';
+    position: absolute;
+    top: -20%; right: -10%;
+    width: 50%; height: 60%;
+    background: radial-gradient(ellipse, rgba(99, 102, 241, 0.10) 0%, transparent 70%);
+    pointer-events: none;
+    animation: heroPulse 6s ease-in-out infinite;
+  }
+  @keyframes heroPulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 0.9; }
+  }
+  .section.hero .container { position: relative; z-index: 1; }
+  .section.hero h1 { color: #FFFFFF; max-width: 24ch; }
+  .section.hero p { color: rgba(255,255,255,0.82); font-size: 1.05rem; }
+  .section.hero p.lead { color: #FFFFFF; font-size: 1.375rem; margin-top: 0; font-weight: 500; max-width: none; }
+  .section.hero p.hero-body {
+    max-width: none;
+    color: rgba(255,255,255,0.78);
+    font-size: 1rem;
+    margin-top: 1.5rem;
+    padding: 1.25rem 1.5rem;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: var(--radius);
+    backdrop-filter: blur(8px);
+  }
+  .section.hero p.hero-body strong { color: #FFFFFF; font-weight: 600; }
+  .section.hero strong { color: #FFFFFF; }
+  .section.hero .eyebrow {
+    display: inline-flex; align-items: center; gap: 0.5rem;
+    padding: 0.375rem 1rem;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: var(--radius-pill);
+    color: rgba(255,255,255,0.85);
+    font-size: 0.75rem; font-weight: 500;
+    letter-spacing: 0.06em; text-transform: uppercase;
+    backdrop-filter: blur(8px);
+    margin-bottom: 1.5rem;
+  }
+  .section.hero .eyebrow::before {
+    content: '';
+    width: 6px; height: 6px; border-radius: 50%;
+    background: #34D399;
+    box-shadow: 0 0 8px rgba(52, 211, 153, 0.6);
+    animation: heroPulseDot 2s ease-in-out infinite;
+  }
+  @keyframes heroPulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.6; transform: scale(0.9); }
+  }
+
+  /* Eyebrow for light sections — section anchor with left accent */
+  .section:not(.hero) .eyebrow {
+    display: inline-flex; align-items: center; gap: 0.625rem;
+    color: var(--text-dim);
+    font-size: 0.8125rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.12em;
+    margin-bottom: 0.875rem;
+  }
+  .section:not(.hero) .eyebrow::before {
+    content: '';
+    width: 24px; height: 2px;
+    background: var(--text);
+    border-radius: var(--radius-pill);
+  }
+
+  /* ------- Site header ------- */
+  header.site {
+    position: sticky; top: 0; z-index: 50;
+    padding: 0;
+    background: rgba(255,255,255,0.85);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  header.site .container {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 64px;
+  }
+  .brand {
+    display: inline-flex; align-items: center; gap: 0.625rem;
+    color: var(--text); font-weight: 700; letter-spacing: -0.02em; font-size: 1.0625rem;
+  }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: var(--radius-sm);
+    background: var(--accent);
+    display: grid; place-items: center;
+    color: #fff; font-weight: 700; font-size: 0.8125rem;
+    letter-spacing: 0;
+  }
+  .nav { display: flex; gap: 0.25rem; align-items: center; }
+  .nav a {
+    color: var(--text-dim);
+    padding: 0.5rem 0.875rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.875rem; font-weight: 500;
+    transition: color var(--t-fast), background var(--t-fast);
+  }
+  .nav a:hover { color: var(--text); background: var(--bg-elev); text-decoration: none; }
+  @media (max-width: 640px) { .nav { display: none; } }
+  .nav a.active { color: var(--text); }
+  .brand-logo { height: 36px; width: auto; display: block; }
+
+  /* ------- Secondary (in-page) nav — one level below the site header ------- */
+  header.site .container.subnav {
+    height: 44px;
+    justify-content: flex-start;
+    border-top: 1px solid var(--border);
+  }
+  .subnav-nav a { font-size: 0.8125rem; padding: 0.375rem 0.75rem; }
+  @media (max-width: 640px) { header.site .container.subnav { display: none; } }
+
+  /* Offset in-page anchor jumps for the two-tier sticky header */
+  html { scroll-padding-top: 7rem; }
+  @media (max-width: 640px) { html { scroll-padding-top: 4.5rem; } }
+
+  /* ------- Hero stats ------- */
+  .hero-stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem;
+    margin-top: 2.5rem;
+  }
+  .stat {
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: var(--radius);
+    padding: 1.25rem 1.375rem;
+    backdrop-filter: blur(8px);
+  }
+  .stat .k { color: #FFFFFF; font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; }
+  .stat .l { color: rgba(255,255,255,0.75); font-size: 0.8125rem; margin-top: 0.375rem; }
+  @media (max-width: 640px) { .hero-stats { grid-template-columns: 1fr; } }
+
+  /* ------- Problem / 3-up cards ------- */
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; }
+  @media (max-width: 860px) { .grid-3 { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem;
+    box-shadow: var(--shadow-card);
+    transition: box-shadow var(--t-default), transform var(--t-default);
+  }
+  .card:hover { box-shadow: var(--shadow-card-hover); transform: translateY(-2px); }
+  .card h3 { color: var(--text); font-size: 1.0625rem; }
+  .card p { margin-bottom: 0; color: var(--text-dim); font-size: 0.9375rem; }
+  .card .icon {
+    display: inline-grid; place-items: center;
+    height: 36px; padding: 0 0.75rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev);
+    color: var(--text); font-family: var(--mono);
+    font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.04em;
+    margin-bottom: 1rem;
+  }
+  .card .icon.danger { background: rgba(220,38,38,0.10); color: var(--sell); }
+  .card .icon.warning { background: rgba(217,119,6,0.12); color: var(--amber); }
+
+  /* ------- Hero big-idea display (canvas) ------- */
+  .big-idea-stage {
+    background: var(--bg-display);
+    border: 1px solid var(--border-display);
+    border-radius: var(--radius-lg);
+    padding: 1.5rem;
+    margin-top: 2rem;
+    box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+  }
+  .bi-canvas-wrap { position: relative; width: 100%; height: 280px; }
+  #biCanvas { width: 100%; height: 100%; display: block; }
+  .bi-caption {
+    color: rgba(255,255,255,0.72); font-size: 0.9375rem; min-height: 1.5em;
+  }
+  .bi-caption-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 1rem; margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border-display);
+  }
+  .bi-replay {
+    font-size: 0.8125rem;
+    padding: 0.5rem 0.875rem;
+    background: transparent;
+    border: 1px solid var(--border-display-soft);
+    color: rgba(255,255,255,0.85);
+  }
+  .bi-replay:hover { background: rgba(255,255,255,0.05); color: #fff; }
+
+  /* Caption *after* the hero stage (prose-style, on dark hero bg) */
+  .section.hero .container > p:last-of-type { color: rgba(255,255,255,0.65); }
+
+  /* ------- Simulator (two-panel) ------- */
+  .sim-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 1.25rem;
+  }
+  @media (max-width: 960px) { .sim-layout { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.5rem;
+    display: flex; flex-direction: column;
+    box-shadow: var(--shadow-card);
+  }
+  .panel h3 {
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 0 0 1rem;
+    font-size: 1rem; color: var(--text);
+  }
+  .panel .sub { color: var(--text-mute); font-size: 0.8125rem; font-weight: 400; font-family: var(--mono); }
+
+  /* Form */
+  .order-form {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.625rem;
+    align-items: end;
+  }
+  .order-form .full { grid-column: 1 / -1; }
+  .field label {
+    display: block;
+    font-size: 0.6875rem; color: var(--text-mute);
+    text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600;
+    margin-bottom: 0.4rem;
+  }
+  .field input, .field select {
+    width: 100%;
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.6rem 0.7rem;
+    font-family: var(--mono); font-size: 0.9375rem;
+    transition: border-color var(--t-fast), background var(--t-fast);
+  }
+  .field input:focus, .field select:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: var(--bg-card);
+  }
+
+  /* Side toggle pills — use semantic soft backgrounds */
+  .side-toggle {
+    display: flex; background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm); overflow: hidden;
+  }
+  .side-toggle button {
+    flex: 1; background: transparent; color: var(--text-dim);
+    border: none; padding: 0.6rem 0.5rem;
+    font: inherit; font-size: 0.8125rem; cursor: pointer; font-weight: 600;
+    letter-spacing: 0.04em;
+    transition: background var(--t-fast), color var(--t-fast);
+  }
+  .side-toggle button:hover { color: var(--text); }
+  .side-toggle button.active.buy  { background: rgba(5,150,105,0.12); color: var(--buy); }
+  .side-toggle button.active.sell { background: rgba(220,38,38,0.10); color: var(--sell); }
+  .side-toggle button.active.maker { background: rgba(37,99,235,0.10); color: var(--info); }
+  .side-toggle button.active.taker { background: rgba(217,119,6,0.10); color: var(--amber); }
+
+  .toggle-row {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 0.625rem;
+    margin-bottom: 1rem;
+  }
+  .toggle-block label {
+    display: block;
+    font-size: 0.6875rem; color: var(--text-mute);
+    text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600;
+    margin-bottom: 0.4rem;
+  }
+
+  .route-hint {
+    margin-top: 0.625rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.8125rem; font-family: var(--mono);
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.5rem;
+  }
+  .route-hint .rh-detail {
+    color: var(--text-mute);
+    white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  @media (max-width: 720px) { .route-hint .rh-detail { display: none; } }
+  .route-hint .rh-label {
+    color: var(--text-mute);
+    text-transform: uppercase; letter-spacing: 0.08em;
+    font-size: 0.6875rem; font-weight: 600;
+  }
+  .route-hint .rh-val.bid { color: var(--buy); font-weight: 700; }
+  .route-hint .rh-val.ask { color: var(--sell); font-weight: 700; }
+
+  /* Order list rows */
+  .ord .role, .ord .auc {
+    font-family: var(--mono); font-size: 0.625rem; font-weight: 700; letter-spacing: 0.05em;
+    padding: 2px 6px; border-radius: var(--radius-sm); margin-left: 0.35rem; vertical-align: middle;
+  }
+  .ord .role.maker { background: rgba(37,99,235,0.10); color: var(--info); }
+  .ord .role.taker { background: rgba(217,119,6,0.10); color: var(--amber); }
+  .ord .auc.bid { background: rgba(5,150,105,0.10); color: var(--buy); border: 1px solid rgba(5,150,105,0.25); }
+  .ord .auc.ask { background: rgba(220,38,38,0.08); color: var(--sell); border: 1px solid rgba(220,38,38,0.25); }
+
+  /* Clearing boxes (sim result) — light styled, subtle accent stripe */
+  .clearing-dual {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.75rem;
+    margin-top: 1rem;
+  }
+  @media (max-width: 640px) { .clearing-dual { grid-template-columns: 1fr; } }
+  .clearing-box {
+    padding: 1rem 1.125rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 0.8125rem;
+    min-width: 0;           /* allow grid track to shrink below content min-content */
+  }
+  .clearing-box.bid { border-top: 3px solid var(--buy); }
+  .clearing-box.ask { border-top: 3px solid var(--sell); }
+  .clearing-box .hd { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.5rem; }
+  .clearing-box .hd .ttl {
+    color: var(--text); font-family: var(--sans);
+    font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600;
+  }
+  .clearing-box.bid .hd .ttl { color: var(--buy); }
+  .clearing-box.ask .hd .ttl { color: var(--sell); }
+  .clearing-box .big {
+    font-size: 1.375rem; font-family: var(--sans); font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .clearing-box.bid .big { color: var(--buy); }
+  .clearing-box.ask .big { color: var(--sell); }
+  /* Two-line rows: label on top (muted sans), value below (mono).
+     Gives the value a full box-width so long strings like
+     "MM-Beta @ $0.154" never need to wrap awkwardly. */
+  .clearing-box .line {
+    display: flex; flex-direction: column;
+    padding: 6px 0;
+    color: var(--text-dim); font-size: 0.75rem;
+    min-width: 0;
+  }
+  .clearing-box .line span:first-child {
+    font-family: var(--sans);
+    color: var(--text-dim);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    font-size: 0.6875rem; font-weight: 600;
+  }
+  .clearing-box .line span:last-child {
+    color: var(--text); font-weight: 500;
+    font-family: var(--mono);
+    font-size: 0.875rem;
+    white-space: nowrap;
+    margin-top: 2px;
+  }
+  .clearing-box .sub-dim {
+    color: var(--text-mute); font-size: 0.75rem;
+    margin-top: 0.5rem; font-family: var(--sans);
+  }
+
+  /* Buttons — match site Button component */
+  .btn {
+    background: var(--accent); color: var(--accent-text);
+    border: none;
+    padding: 0.625rem 1.125rem;
+    border-radius: var(--radius);
+    font: inherit; font-weight: 500; font-size: 0.875rem;
+    cursor: pointer;
+    transition: background var(--t-fast), transform var(--t-fast);
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem;
+  }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:active { transform: translateY(1px); }
+  .btn.ghost {
+    background: transparent;
+    border: 1px solid var(--border-strong);
+    color: var(--text-dim);
+  }
+  .btn.ghost:hover { color: var(--text); border-color: var(--text-dim); background: var(--bg-elev); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-row { display: flex; gap: 0.625rem; margin-top: 1rem; flex-wrap: wrap; }
+
+  /* Order list — two-row layout so names don't crowd the main order */
+  .ord-list {
+    font-family: var(--mono); font-size: 0.8125rem;
+    flex: 1; min-height: 240px; overflow-y: auto;
+    margin-top: 1rem;
+    border-top: 1px solid var(--border);
+    padding-top: 0.25rem;
+  }
+  .ord {
+    display: grid;
+    grid-template-columns: 40px 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 0.625rem; row-gap: 2px;
+    padding: 0.625rem 0.25rem;
+    border-bottom: 1px solid var(--border);
+    align-items: center;
+  }
+  .ord:last-child { border-bottom: none; }
+  .ord .tag {
+    grid-row: 1 / span 2;
+    align-self: center;
+    font-weight: 700; font-size: 0.625rem; letter-spacing: 0.05em;
+    padding: 4px 0; border-radius: var(--radius-sm); text-align: center;
+    font-family: var(--sans);
+  }
+  .ord .tag.buy  { background: rgba(5,150,105,0.10); color: var(--buy); }
+  .ord .tag.sell { background: rgba(220,38,38,0.08); color: var(--sell); }
+  .ord .meta { color: var(--text); display: flex; align-items: center; flex-wrap: wrap; gap: 0.375rem; min-width: 0; overflow: hidden; }
+  .ord .meta .tdr {
+    color: var(--text-mute); font-family: var(--sans);
+    font-size: 0.75rem; margin-left: auto;
+    white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+    max-width: 8ch;
+  }
+  .ord .res {
+    grid-column: 2;
+    font-size: 0.75rem; color: var(--text-mute);
+    font-family: var(--sans);
+    white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  @media (max-width: 640px) {
+    .ord .meta .tdr { display: none; }   /* drop trader name on phones */
+  }
+  .ord.matched .res { color: var(--buy); font-weight: 600; }
+  .ord.unmatched .res { color: var(--text-mute); }
+
+  /* Batch status */
+  .batch-status {
+    display: flex; align-items: center; gap: 0.625rem;
+    font-size: 0.875rem; color: var(--text-dim);
+  }
+  .batch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-mute); }
+  .batch-dot.live {
+    background: var(--buy);
+    box-shadow: 0 0 0 0 rgba(5,150,105,0.55);
+    animation: liveDot 1.8s infinite;
+  }
+  @keyframes liveDot {
+    0% { box-shadow: 0 0 0 0 rgba(5,150,105,0.55); }
+    70% { box-shadow: 0 0 0 8px rgba(5,150,105,0); }
+    100% { box-shadow: 0 0 0 0 rgba(5,150,105,0); }
+  }
+  .countdown { font-family: var(--mono); font-size: 0.875rem; color: var(--text); font-weight: 600; }
+
+  /* Book canvas (kept dark — canvas drawing code assumes dark theme) */
+  #bookCanvasWrap {
+    position: relative; width: 100%; height: 420px;
+    background: var(--bg-display);
+    border: 1px solid var(--border-display);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  #bookCanvas { width: 100%; height: 100%; display: block; }
+  .book-legend {
+    display: flex; gap: 1.25rem; margin-top: 0.875rem;
+    font-size: 0.8125rem; color: var(--text-dim); flex-wrap: wrap;
+  }
+  .legend-item { display: flex; align-items: center; gap: 0.5rem; }
+  .legend-swatch { width: 10px; height: 10px; border-radius: 3px; }
+
+  /* Single-price clearing-result (unused in dual UI but kept for safety) */
+  .clearing-result {
+    margin-top: 1rem; padding: 1rem 1.125rem;
+    background: var(--bg-elev); border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-family: var(--mono); font-size: 0.875rem;
+  }
+  .clearing-result .big {
+    font-size: 1.5rem; color: var(--text); font-weight: 600; font-family: var(--sans);
+    letter-spacing: -0.02em;
+  }
+  .clearing-result .line {
+    display: flex; justify-content: space-between; padding: 3px 0;
+    color: var(--text-dim);
+  }
+  .clearing-result .line span:last-child { color: var(--text); }
+
+  /* Benefits */
+  .benefit {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem;
+    box-shadow: var(--shadow-card);
+    transition: box-shadow var(--t-default), transform var(--t-default);
+  }
+  .benefit:hover { box-shadow: var(--shadow-card-hover); transform: translateY(-2px); }
+  .benefit h3 { font-size: 1.0625rem; color: var(--text); }
+  .benefit p { font-size: 0.9375rem; color: var(--text-dim); }
+  .benefit .icon-lg {
+    width: 44px; height: 44px;
+    border-radius: var(--radius);
+    background: var(--bg-elev);
+    display: grid; place-items: center;
+    margin-bottom: 1rem;
+    color: var(--text-dim);
+    transition: transform var(--t-default);
+  }
+  .benefit:hover .icon-lg { transform: scale(1.06); }
+  .benefit .icon-lg svg { width: 22px; height: 22px; }
+  /* Semantic tints, matched to each benefit */
+  .benefit.is-protect .icon-lg { background: rgba(37,99,235,0.10); color: var(--info); }
+  .benefit.is-improve .icon-lg { background: rgba(5,150,105,0.10); color: var(--buy); }
+  .benefit.is-fair    .icon-lg { background: rgba(217,119,6,0.10); color: var(--amber); }
+
+  /* Two-flow cards */
+  .flows { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+  @media (max-width: 780px) { .flows { grid-template-columns: 1fr; } }
+  .flow {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem;
+    box-shadow: var(--shadow-card);
+    position: relative;
+  }
+  .flow.maker { border-top: 5px solid var(--buy); }
+  .flow.taker { border-top: 5px solid var(--sell); }
+  .flow h3 {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.5rem; font-size: 1.0625rem;
+  }
+  .flow .bubble {
+    font-size: 0.6875rem;
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .flow.maker .bubble { background: rgba(5,150,105,0.10); color: var(--buy); }
+  .flow.taker .bubble { background: rgba(220,38,38,0.08); color: var(--sell); }
+  .flow p { color: var(--text-dim); font-size: 0.9375rem; }
+  .flow ul {
+    padding-left: 0; list-style: none;
+    color: var(--text-dim); margin: 0.75rem 0 0;
+  }
+  .flow li {
+    position: relative;
+    padding-left: 1.25rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.9375rem;
+  }
+  .flow li::before {
+    content: '';
+    position: absolute; left: 0; top: 0.6rem;
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--text-mute);
+  }
+
+  /* Worked example — tinted outer frame so the white sub-cards pop */
+  .we-stage {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem;
+  }
+  @media (min-width: 768px) { .we-stage { padding: 2.25rem; } }
+  .we-controls {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 1.25rem; gap: 1rem; flex-wrap: wrap;
+  }
+  .we-step-label {
+    color: var(--text-dim); font-size: 0.9375rem;
+    font-family: var(--sans);
+  }
+  .we-step-label #weStep {
+    font-family: var(--mono); color: var(--text);
+    font-weight: 700; font-size: 1.0625rem;
+  }
+  .we-step-label #weStepName { color: var(--text); font-weight: 600; margin-left: 0.5rem; }
+  .we-narrative {
+    min-height: 5.8em;
+    color: var(--text); font-size: 1rem; line-height: 1.6;
+    margin-bottom: 1.25rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 1.125rem 1.375rem;
+    box-shadow: var(--shadow-card);
+  }
+  .we-narrative strong { color: var(--text); font-weight: 600; }
+  .we-tables { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 720px) { .we-tables { grid-template-columns: 1fr; } }
+  .we-table {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.125rem 1.25rem;
+    box-shadow: var(--shadow-card);
+  }
+  .we-table h4 {
+    margin: 0 0 0.75rem;
+    font-size: 0.75rem; color: var(--text-mute);
+    text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600;
+  }
+  .we-row {
+    display: grid; grid-template-columns: 1fr auto auto;
+    gap: 0.625rem; padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+    font-family: var(--mono); font-size: 0.875rem;
+    align-items: center;
+    transition: background var(--t-fast);
+  }
+  .we-row:last-child { border-bottom: none; }
+  .we-row.hi {
+    background: rgba(5,150,105,0.06);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem 0.625rem;
+    border-bottom: 1px solid rgba(5,150,105,0.2);
+  }
+  .we-row.dim { opacity: 0.4; }
+  .we-row .name { color: var(--text); font-family: var(--sans); font-weight: 500; }
+  .we-row .amt { color: var(--text-dim); }
+  .we-row .px { color: var(--text); font-weight: 600; }
+  .we-row .res { font-family: var(--sans); font-size: 0.75rem; font-weight: 600; color: var(--text-mute); }
+  .we-row.match-yes .res { color: var(--buy); }
+  .we-row.match-partial .res { color: var(--amber); }
+  .we-row.match-roll .res { color: var(--text-mute); }
+  .we-row.match-no .res { color: var(--text-mute); }
+
+  .we-clearing {
+    margin-top: 1.25rem; padding: 1.25rem 1.5rem;
+    background: var(--accent);
+    color: #FFFFFF;
+    border: none;
+    border-radius: var(--radius);
+    display: none;
+  }
+  .we-clearing.show { display: block; }
+  .we-clearing-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: 0.5rem;
+  }
+  .we-clearing-label {
+    color: rgba(255,255,255,0.85); font-size: 0.9375rem; font-weight: 500;
+  }
+  .we-clearing .big {
+    font-family: var(--sans); font-size: 1.875rem;
+    color: #FFFFFF; font-weight: 600; letter-spacing: -0.02em;
+  }
+  .we-clearing-sub {
+    color: rgba(255,255,255,0.75);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  .we-clearing-sub strong { color: #FFFFFF; font-weight: 600; }
+  .we-nav { display: flex; gap: 0.5rem; }
+  .step-dots { display: flex; gap: 7px; align-items: center; }
+  .step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); transition: background var(--t-default); }
+  .step-dot.active { background: var(--accent); }
+  .step-dot.done { background: var(--text-mute); }
+
+  /* FAQ — native-feeling disclosure */
+  .faq-item {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 0.625rem;
+    overflow: hidden;
+    transition: border-color var(--t-default), box-shadow var(--t-default);
+  }
+  .faq-item:hover { border-color: var(--border-strong); }
+  .faq-item.open {
+    border-color: var(--border-strong);
+    background: #FAFBFC;
+    box-shadow: var(--shadow-card);
+  }
+  .faq-q {
+    width: 100%; text-align: left;
+    background: transparent; border: none;
+    color: var(--text);
+    padding: 1.125rem 1.25rem;
+    font: inherit; font-size: 0.9375rem; font-weight: 500;
+    cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+    transition: color var(--t-fast);
+  }
+  .faq-q:hover { color: var(--text); }
+  .faq-q .chev {
+    color: var(--text-mute);
+    transition: transform var(--t-default), color var(--t-default);
+    flex-shrink: 0; font-size: 0.75rem;
+  }
+  .faq-item.open .faq-q .chev { transform: rotate(180deg); color: var(--text); }
+  .faq-a {
+    max-height: 0; overflow: hidden;
+    transition: max-height 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    color: var(--text-dim);
+    padding: 0 1.25rem;
+  }
+  .faq-item.open .faq-a {
+    max-height: 800px;
+    padding: 0 1.25rem 1.25rem;
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+  }
+  .faq-a p { margin: 0 0 0.75rem; font-size: 0.9375rem; line-height: 1.65; }
+  .faq-a p:last-child { margin-bottom: 0; }
+
+  /* Settlement strip */
+  .settlement {
+    background: var(--accent);
+    color: var(--accent-text);
+    border: none;
+    border-radius: var(--radius-lg);
+    padding: 3rem 2rem;
+    text-align: center;
+    box-shadow: var(--shadow-card);
+    position: relative; overflow: hidden;
+  }
+  .settlement::before {
+    content: '';
+    position: absolute;
+    top: -50%; right: -20%;
+    width: 400px; height: 400px;
+    background: radial-gradient(circle, rgba(255,255,255,0.06) 0%, transparent 70%);
+    pointer-events: none;
+  }
+  .settlement h3 {
+    color: #FFFFFF; font-size: 1.5rem;
+    margin: 0 0 0.5rem;
+    letter-spacing: -0.02em;
+    position: relative; z-index: 1;
+  }
+  .settlement p {
+    max-width: 58ch; margin: 0 auto;
+    color: rgba(255,255,255,0.8);
+    font-size: 1rem;
+    position: relative; z-index: 1;
+  }
+  .settlement code {
+    background: rgba(255,255,255,0.12);
+    color: #FFFFFF;
+    border: 1px solid rgba(255,255,255,0.18);
+  }
+
+  /* Footer */
+  footer.site {
+    padding: 4rem 0 5rem;
+    background-color: #111827;
+    background-image: linear-gradient(135deg, #111827 0%, #1e293b 100%);
+    text-align: center;
+    color: rgba(255,255,255,0.5);
+    font-size: 0.875rem;
+  }
+  footer.site strong { color: #FFFFFF; font-weight: 600; }
+  footer.site a { color: rgba(255,255,255,0.7); }
+  footer.site a:hover { color: #FFFFFF; }
+  footer.site .fline { margin: 0.35rem 0; }
+  footer.site .fline:last-child { color: rgba(255,255,255,0.35); }
+
+  /* Utility */
+  .spacer-sm { height: 1rem; }
+  .spacer-md { height: 2rem; }
+</style>
+</head>
+<body>
+
+<header class="site">
+  <div class="container">
+    <a href="/" class="brand" aria-label="AVRO">
+      <img src="/assets/avro-logo.svg" alt="AVRO" class="brand-logo" />
+    </a>
+    <nav class="nav">
+      <a href="/exchange" class="active">Exchange</a>
+      <a href="/frontier">Frontier</a>
+      <a href="/canton-index">Canton Index</a>
+      <a href="/pay">Pay</a>
+      <a href="/vaults">Vault</a>
+    </nav>
+  </div>
+  <div class="container subnav">
+    <nav class="nav subnav-nav">
+      <a href="#problem">Problem</a>
+      <a href="#simulator">Try it</a>
+      <a href="#example">Example</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+  </div>
+</header>
+
+<!-- Hero + Big Idea -->
+<section class="section hero" id="idea">
+  <div class="container">
+    <div class="eyebrow">AVRO Exchange</div>
+    <h1>How the AVRO Exchange works</h1>
+    <p class="lead">Dual Flow Batch Auction. CEX-quality execution, Canton-native settlement.</p>
+    <p><strong>Every batch runs two parallel auctions.</strong> Orders collect inside a time window. When it closes, the engine splits orders by role (makers never cross makers, takers never cross takers) and runs a <strong>bid auction</strong> and an <strong>ask auction</strong> side-by-side. Each finds its own clearing price.</p>
+    <div class="big-idea-stage">
+      <div class="bi-canvas-wrap"><canvas id="biCanvas"></canvas></div>
+      <div class="bi-caption-row">
+        <span class="bi-caption" id="biCaption">Orders collect inside the batch window. Makers and takers, both sides...</span>
+        <button id="biReplay" class="btn ghost bi-replay" style="display: none;">Replay &#8635;</button>
+      </div>
+    </div>
+    <p class="hero-body">A <strong>batch</strong> is the window of collected orders. Inside it, the <strong>bid auction</strong> matches maker buys with taker sells; the <strong>ask auction</strong> matches maker sells with taker buys. Two auctions, two clearing prices, one batch. Windows are <strong>configurable per auction</strong>. Duration ranges from sub-second for HF pairs to hours or longer for treasury auctions and RWA tenders.</p>
+    <div class="hero-stats">
+      <div class="stat"><div class="k">Two auctions</div><div class="l">one batch, segregated by role</div></div>
+      <div class="stat"><div class="k">No MEV</div><div class="l">submission order doesn't beat price</div></div>
+      <div class="stat"><div class="k">On-chain</div><div class="l">settlement, verifiable on Canton</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- Problem -->
+<section class="section" id="problem">
+  <div class="container">
+    <div class="eyebrow">The problem it solves</div>
+    <h2>Continuous matching rewards speed, not price.</h2>
+    <p>On-chain venues today match orders one at a time. The fastest bot wins, the retail trader pays the spread. Batch auctions fix both.</p>
+    <div class="spacer-md"></div>
+    <div class="grid-3" style="grid-template-columns: repeat(2, 1fr);">
+      <div class="card">
+        <h3>Front-running</h3>
+        <p>Bots see your order hit the mempool, buy ahead of it, and sell it back to you a few bps higher. You pay the latency tax.</p>
+      </div>
+      <div class="card">
+        <h3>AMM slippage</h3>
+        <p>Constant-product curves quote you a worse price the bigger your size. Liquidity providers take adverse selection every block.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Simulator -->
+<section class="section" id="simulator">
+  <div class="container">
+    <div class="eyebrow">Interactive</div>
+    <h2>Build your own batch.<span class="try-it">Try it</span></h2>
+    <p>Add orders tagged with role (maker / taker) and side (buy / sell). Watch them route into the bid auction or the ask auction. Each auction clears at the price that maximizes matched volume with no unmatched orders at better prices — typically landing at a marginal maker's price, giving the taker side price improvement.</p>
+    <div class="spacer-md"></div>
+
+    <div class="stage-tinted">
+    <div class="sim-layout">
+      <div class="panel">
+        <h3>Add orders <span class="sub" id="simBatchNo">Batch #1</span></h3>
+        <div class="toggle-row">
+          <div class="toggle-block">
+            <label>Role</label>
+            <div class="side-toggle">
+              <button class="active maker" data-role="maker" id="roleMaker">MAKER</button>
+              <button data-role="taker" id="roleTaker">TAKER</button>
+            </div>
+          </div>
+          <div class="toggle-block">
+            <label>Side</label>
+            <div class="side-toggle">
+              <button class="active buy" data-side="buy" id="sideBuy">BUY</button>
+              <button data-side="sell" id="sideSell">SELL</button>
+            </div>
+          </div>
+        </div>
+        <div class="route-hint">
+          <span class="rh-label">Routes to</span>
+          <span id="routeHint"><span class="rh-val bid">BID AUCTION</span><span class="rh-detail"> &middot; maker buys vs. taker sells</span></span>
+        </div>
+        <div class="order-form" style="margin-top: 0.8rem;">
+          <div class="field">
+            <label>Amount (CC)</label>
+            <input type="number" id="inpAmount" value="100" min="1" step="1" />
+          </div>
+          <div class="field">
+            <label>Price (USDCx)</label>
+            <input type="number" id="inpPrice" value="0.15" min="0.001" step="0.001" />
+          </div>
+          <div class="field" style="grid-column: span 2;">
+            <label>&nbsp;</label>
+            <button class="btn" id="btnAdd" style="width: 100%;">Submit order</button>
+          </div>
+        </div>
+
+        <div class="btn-row" style="justify-content: space-between;">
+          <div class="batch-status">
+            <span class="batch-dot live" id="batchDot"></span>
+            <span id="batchStatus">Batch forming</span>
+            <span class="countdown" id="countdown">15s</span>
+          </div>
+          <div style="display: flex; gap: 0.5rem;">
+            <button class="btn ghost" id="btnPreset">Load sample</button>
+            <button class="btn ghost" id="btnReset">Reset</button>
+          </div>
+        </div>
+
+        <div class="ord-list" id="ordList"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Two auctions, two clearing prices</h3>
+        <div id="bookCanvasWrap"><canvas id="bookCanvas"></canvas></div>
+        <div class="book-legend">
+          <div class="legend-item"><div class="legend-swatch" style="background: var(--buy);"></div>Bid auction: maker buys vs. taker sells</div>
+          <div class="legend-item"><div class="legend-swatch" style="background: var(--sell);"></div>Ask auction: maker sells vs. taker buys</div>
+          <div class="legend-item"><div class="legend-swatch" style="background: var(--accent);"></div>Clearing price (per auction)</div>
+        </div>
+        <div class="clearing-dual" id="clearingResult" style="display: none;">
+          <div class="clearing-box bid">
+            <div class="hd">
+              <span class="ttl">Bid auction</span>
+              <span class="big" id="bidPrice">&mdash;</span>
+            </div>
+            <div class="line"><span>Marginal maker buy</span><span id="bidMarginalBuy">&mdash;</span></div>
+            <div class="line"><span>Marginal taker sell</span><span id="bidMarginalSell">&mdash;</span></div>
+            <div class="line"><span>Filled</span><span id="bidVol">&mdash;</span></div>
+            <div class="line"><span>Rolls over</span><span id="bidRolled">&mdash;</span></div>
+            <div class="sub-dim" id="bidSub">Maker buys meet taker sell flow.</div>
+          </div>
+          <div class="clearing-box ask">
+            <div class="hd">
+              <span class="ttl">Ask auction</span>
+              <span class="big" id="askPrice">&mdash;</span>
+            </div>
+            <div class="line"><span>Marginal maker sell</span><span id="askMarginalSell">&mdash;</span></div>
+            <div class="line"><span>Marginal taker buy</span><span id="askMarginalBuy">&mdash;</span></div>
+            <div class="line"><span>Filled</span><span id="askVol">&mdash;</span></div>
+            <div class="line"><span>Rolls over</span><span id="askRolled">&mdash;</span></div>
+            <div class="sub-dim" id="askSub">Maker asks meet taker buy flow.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div>
+  </div>
+</section>
+
+<!-- Why it matters -->
+<section class="section" id="why">
+  <div class="container">
+    <div class="eyebrow">Why it matters</div>
+    <h2>Three things change when everyone clears at one price.</h2>
+    <div class="spacer-md"></div>
+    <div class="grid-3">
+      <div class="benefit is-protect">
+        <div class="icon-lg">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </div>
+        <h3>Protection from toxic flow</h3>
+        <p><strong>Toxic flow</strong>: scalpers with the fastest pipe, exploiting maker quotes before makers can update. Continuous order books reward it by design. DFBA clears the whole batch at one price simultaneously, so there's no asymmetry to exploit. Makers quote tighter because they're no longer subsidizing latency arbitrage with adverse selection. The remaining flow is <strong>natural flow</strong>: hedgers, treasuries, rebalancers trading for real economic reasons.</p>
+      </div>
+      <div class="benefit is-improve">
+        <div class="icon-lg">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 6-6"/></svg>
+        </div>
+        <h3>Price improvement</h3>
+        <p>Your limit is a cap, not the fill. A maker quoting a $0.16 ask that clears at $0.155 pockets the improvement. A taker bidding $0.16 fills at $0.155 and pays less. Both sides share the spread. Larger makers get proportionally larger allocations via pro-rata. Size is rewarded, not speed.</p>
+      </div>
+      <div class="benefit is-fair">
+        <div class="icon-lg">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
+        </div>
+        <h3>Fairness by construction</h3>
+        <p>Every fill in a batch executes at the same uniform price, regardless of who submitted first or who has the faster pipe. The same rules apply to a retail ticket and a million-dollar order.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Two flows -->
+<section class="section" id="flows">
+  <div class="container">
+    <div class="eyebrow">Dual flow</div>
+    <h2>Two parallel auctions per batch.</h2>
+    <p>The "dual" in Dual Flow Batch Auction means every batch runs two independent auctions, segregated by role. Makers never cross makers. Takers never cross takers. This segregation is what protects liquidity providers from toxic flow and lets them quote tighter.</p>
+    <div class="spacer-md"></div>
+    <div class="stage-tinted">
+    <div class="flows">
+      <div class="flow maker">
+        <h3>Bid auction <span class="bubble">Own clearing price</span></h3>
+        <p><strong>Maker buys &harr; Taker sells.</strong> Resting maker bids meet incoming taker sell flow. Clears at a single uniform bid price for everyone in this auction.</p>
+        <ul>
+          <li>Only maker-side buy orders vs. taker-side sell orders</li>
+          <li>Maker-to-maker matches are structurally impossible</li>
+          <li>Captures natural selling flow: hedgers, treasuries, exits</li>
+        </ul>
+      </div>
+      <div class="flow taker">
+        <h3>Ask auction <span class="bubble">Own clearing price</span></h3>
+        <p><strong>Maker sells &harr; Taker buys.</strong> Resting maker asks meet incoming taker buy flow. Clears at a single uniform ask price, independent of the bid auction.</p>
+        <ul>
+          <li>Only maker-side sell orders vs. taker-side buy orders</li>
+          <li>Taker-to-taker matches are structurally impossible</li>
+          <li>Captures natural buying flow: new entries, rebalances, accumulation</li>
+        </ul>
+      </div>
+    </div>
+    </div>
+    <div class="note" style="margin-top: 1.5rem;"><strong>Role rules:</strong> Makers provide quoted liquidity with resting orders. Takers consume liquidity. The engine segregates the two roles into the two auctions. At the clearing price, fills are allocated <strong>pro-rata by size</strong>. Larger orders get a proportionally larger share, not first-come-first-served.</div>
+  </div>
+</section>
+
+<!-- Settlement -->
+<section class="section" id="settlement">
+  <div class="container">
+    <div class="eyebrow">Settlement</div>
+    <div class="settlement">
+      <h3>Canton-native settlement.</h3>
+      <p>The trade and the asset movement are one atomic step. When the batch clears, an on-chain <code>MatchRecord</code> is created, locked assets transfer, and a permanent <code>Settlement</code> contract is written. No T+1. No custodian in the middle. Both parties observe the same contract.</p>
+    </div>
+  </div>
+</section>
+
+<!-- Worked example -->
+<section class="section" id="example">
+  <div class="container">
+    <div class="eyebrow">Worked example</div>
+    <h2>Batch #47 on CC/USDCx.<span class="try-it">Step through</span></h2>
+    <p>A real walkthrough of a single auction. Six orders, one batch window, oracle reference $0.15. Step through it. <span style="color: var(--text-mute);">(This example shows the <strong style="color: var(--text-dim);">bid auction</strong>. The ask auction runs in parallel with its own clearing price.)</span></p>
+    <div class="spacer-md"></div>
+
+    <div class="we-stage">
+      <div class="we-controls">
+        <div class="we-step-label">Step <span id="weStep">1</span> of 6 <span id="weStepName" style="margin-left: 0.8rem; color: var(--text);"></span></div>
+        <div class="step-dots" id="weDots"></div>
+        <div class="we-nav">
+          <button class="btn ghost" id="wePrev">&larr; Back</button>
+          <button class="btn" id="weNext">Next &rarr;</button>
+        </div>
+      </div>
+      <div class="we-narrative" id="weNarrative"></div>
+      <div class="we-tables">
+        <div class="we-table">
+          <h4>Buyers (sorted high &rarr; low)</h4>
+          <div id="weBuyers"></div>
+        </div>
+        <div class="we-table">
+          <h4>Sellers (sorted low &rarr; high)</h4>
+          <div id="weSellers"></div>
+        </div>
+      </div>
+      <div class="we-clearing" id="weClearing">
+        <div class="we-clearing-head">
+          <span class="we-clearing-label">Clearing price: everyone fills here</span>
+          <span class="big">$0.150</span>
+        </div>
+        <div class="we-clearing-sub">Marginal pair: Bob $0.152 and Eve $0.148. Midpoint = <strong>$0.150</strong>.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section class="section" id="faq">
+  <div class="container">
+    <div class="eyebrow">FAQ</div>
+    <h2>Common questions.</h2>
+    <div class="spacer-md"></div>
+
+    <div class="faq-item open">
+      <button class="faq-q"><span>What if my limit is $0.16 but the batch clears at $0.15?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>You get the better price. Buy limit orders execute at the clearing price or lower. Sell limit orders execute at the clearing price or higher. You never pay more, and never receive less, than the clearing price.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>Does submitting early give me priority?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>No. Matching is price-first, <strong>pro-rata by size</strong> second. A buyer at $0.16 matches before a buyer at $0.15 regardless of submission order. Among orders at the same price, fills are allocated pro-rata by size — not FIFO — so larger orders get a proportionally larger share.</p><p>Submission time within the batch window doesn't matter. Whether you submit at second 1 or second 14, your order goes into the same batch and competes on price and size, not speed.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>Can someone manipulate the clearing price with wash trades?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>The clearing rule is robust against manipulation. Clearing price is the price that maximizes matched volume with no better unmatched orders remaining. It can only sit inside the range bounded by real crossing orders. Artificial high-priced wash orders that don't actually cross any counter-order don't move the clearing price, because they add no matched volume at that level. The algorithm naturally anchors to where real supply meets real demand.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>When are my funds locked?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>At the moment you submit your order, not at settlement. Buy orders lock USDCx equal to <code>amount &times; limit_price</code>. Sell orders lock the asset. At settlement, locked funds transfer to the counterparty. On cancellation or expiry, they're released back to you.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>What if my order doesn't match?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>Unmatched orders roll over to the next batch automatically. Your order stays active until it fills, expires at <code>valid_until</code>, or you cancel it. Cancellation unlocks your funds immediately.</p><p>Partial fills also roll over. The matched portion settles at the clearing price; the unfilled remainder stays locked and competes in the next batch. You don't need to resubmit.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>Will my order fill in full if there's enough counter-flow?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>Not always. At the clearing price, fills are allocated <strong>pro-rata by size</strong> among orders at that price. If total qualifying counter-flow is less than total qualifying size on your side, each order on your side fills proportionally. Any unfilled remainder rolls to the next batch automatically. Your order stays active without you resubmitting.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>How is this different from a CEX order book?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>A CEX book matches continuously, every trade at a different price, with the fastest order winning. DFBA batches into fixed windows and clears each auction at one uniform price — one price for the bid auction, one for the ask auction. Submission order inside the window doesn't matter. Front-running bots lose their edge. Settlement is on-chain, so the audit trail isn't exchange-controlled.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>How is this different from other batch auctions (CoW Swap, etc.)?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>Three differences. First, <strong>two parallel auctions</strong> segregated by role. Most batch auctions run a single clearing across all orders, mixing maker and taker flow. Second, <strong>continuous liquidity via automatic rollover</strong>. Unmatched and partial-fill remainders stay live across batches without a new signed order. Third, <strong>on-chain deterministic matching</strong>. No external solver network, no off-chain auctioneer. The matching engine's rules are published; the settlement writes to Canton.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>How do I trade as a maker vs taker?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>By default you trade as a taker. Submit an order and it routes into the auction opposite the maker side. Maker designation is granted to counterparties with a market-making relationship with AVRO. If you'd like to be designated a maker, <a href="https://www.avrofi.com/">reach out</a> to discuss onboarding.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>How do fees work?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>Competitive maker and taker fees apply. Because role is structurally determined by which auction you're in (not by who submitted first), there's no gaming where a fast trader routes to the cheaper side of the book. Full fee schedule coming soon.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>Is the volume I see on AVRO real?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>Yes, structurally. Maker-to-maker matches are impossible in DFBA, so volume can't be inflated by inter-dealer rebalancing that pumps CLOB numbers. What prints on the tape is capital moving between economic agents: natural flow on one side, market-makers on the other.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>What trading pairs are live?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>On testnet: <code>CC/USDCx</code>. Additional pairs on mainnet opening May 2026. Please reach out for market-maker onboarding.</p></div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-q"><span>What's the API?</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="faq-a"><p>RPC and WebSockets coming soon.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer class="site">
+  <div class="container">
+    <div class="fline"><strong>AVRO Exchange</strong> &middot; Dual Flow Batch Auction</div>
+    <div class="fline">Live on testnet. Mainnet May 2026.</div>
+    <div class="fline"><a href="https://www.avrofi.com/">avrofi.com</a></div>
+    <div class="fline" style="color: var(--text-dim); font-size: 0.85rem; margin-top: 1rem;">DFBA design published by <a href="https://jumpcrypto.com/resources/dual-flow-batch-auction">Jump Crypto (Bezaire, 2025)</a>. AVRO is the first implementation on Canton Network.</div>
+  </div>
+</footer>
+
+<script>
+(function() {
+  'use strict';
+
+  // =========================================================================
+  // Hi-DPI canvas helper
+  // =========================================================================
+  function fitCanvas(canvas) {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: rect.width, h: rect.height };
+  }
+
+  // =========================================================================
+  // BIG IDEA ANIMATION — dual flow: orders collect, split into bid & ask auctions,
+  // each clears at its own price.
+  // =========================================================================
+  (function bigIdea() {
+    const canvas = document.getElementById('biCanvas');
+    const caption = document.getElementById('biCaption');
+    if (!canvas) return;
+
+    const STATE = { phase: 'collect', orders: [] };
+
+    // 12 hand-picked orders so the bid auction clears ~$0.153 and the ask
+    // auction clears ~$0.157. Each has role + side.
+    // Routing rule:
+    //   BID auction: (maker + buy) OR (taker + sell)
+    //   ASK auction: (maker + sell) OR (taker + buy)
+    function seedOrders() {
+      const seeds = [
+        // --- Bid auction participants ---
+        // maker buys (resting bids) — high to low
+        { role: 'maker', side: 'buy',  price: 0.156 },
+        { role: 'maker', side: 'buy',  price: 0.154 },
+        { role: 'maker', side: 'buy',  price: 0.150 },
+        // taker sells (incoming sell flow) — low to high
+        { role: 'taker', side: 'sell', price: 0.148 },
+        { role: 'taker', side: 'sell', price: 0.152 },
+        { role: 'taker', side: 'sell', price: 0.157 }, // non-crossing, rolls
+        // --- Ask auction participants ---
+        // maker sells (resting asks) — low to high
+        { role: 'maker', side: 'sell', price: 0.156 },
+        { role: 'maker', side: 'sell', price: 0.158 },
+        { role: 'maker', side: 'sell', price: 0.162 },
+        // taker buys (incoming buy flow) — high to low
+        { role: 'taker', side: 'buy',  price: 0.160 },
+        { role: 'taker', side: 'buy',  price: 0.158 },
+        { role: 'taker', side: 'buy',  price: 0.153 }  // non-crossing, rolls
+      ];
+      STATE.orders = seeds.map((s, i) => ({
+        role: s.role, side: s.side, price: s.price,
+        auction: ((s.role === 'maker' && s.side === 'buy') || (s.role === 'taker' && s.side === 'sell')) ? 'bid' : 'ask',
+        arriveT: 0.08 + i * 0.07 + ((i * 31) % 13) * 0.003,
+        x: ((i * 37) % 100) / 100   // deterministic horizontal jitter
+      }));
+    }
+    seedOrders();
+
+    function computeClearing(orders) {
+      // Pair the "buy side" of this auction vs the "sell side" of this auction.
+      // For BID: buyer = maker-buy,  seller = taker-sell.
+      // For ASK: buyer = taker-buy,  seller = maker-sell.
+      const buyers  = orders.filter(o => o.side === 'buy').sort((a, b) => b.price - a.price);
+      const sellers = orders.filter(o => o.side === 'sell').sort((a, b) => a.price - b.price);
+      let bi = 0, si = 0, lastBuy = null, lastSell = null;
+      while (bi < buyers.length && si < sellers.length && buyers[bi].price >= sellers[si].price) {
+        lastBuy = buyers[bi]; lastSell = sellers[si];
+        if (bi <= si) bi++; else si++;
+      }
+      if (!lastBuy || !lastSell) return null;
+      return { price: (lastBuy.price + lastSell.price) / 2, lastBuy, lastSell };
+    }
+
+    const captions = {
+      collect: 'Orders collect inside the batch window — makers and takers, both sides...',
+      close:   'The window closes. Orders split into two auctions by role.',
+      clear:   'Each auction clears independently. Two prices, one batch.',
+    };
+
+    let start = performance.now();
+    const CYCLE = 10000; // ms
+    let playing = true;
+    const replayBtn = document.getElementById('biReplay');
+
+    function draw(now) {
+      const dims = fitCanvas(canvas);
+      const { ctx, w, h } = dims;
+      const raw = now - start;
+      const elapsed = Math.min(raw, CYCLE - 1);
+
+      let phase, localT;
+      if (elapsed < 4800) { phase = 'collect'; localT = elapsed / 4800; }
+      else if (elapsed < 6400) { phase = 'close'; localT = (elapsed - 4800) / 1600; }
+      else { phase = 'clear'; localT = (elapsed - 6400) / 3600; }
+
+      if (phase !== STATE.phase) {
+        STATE.phase = phase;
+        caption.textContent = captions[phase] || '';
+      }
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Overall window box
+      const padX = 24, padY = 22;
+      const bx = padX, by = padY, bw = w - padX * 2, bh = h - padY * 2;
+
+      // Two zones (bid left, ask right) appear during close + clear phases
+      const zoneW = bw / 2;
+      const bidZone  = { x: bx, y: by, w: zoneW, h: bh };
+      const askZone  = { x: bx + zoneW, y: by, w: zoneW, h: bh };
+      const splitAlpha = phase === 'collect' ? 0
+                      : phase === 'close'    ? Math.min(1, localT)
+                      : 1;
+
+      // Background tints for zones
+      if (splitAlpha > 0) {
+        ctx.globalAlpha = 0.08 * splitAlpha;
+        ctx.fillStyle = '#21c07a';
+        ctx.fillRect(bidZone.x, bidZone.y, bidZone.w, bidZone.h);
+        ctx.fillStyle = '#f05d5e';
+        ctx.fillRect(askZone.x, askZone.y, askZone.w, askZone.h);
+        ctx.globalAlpha = 1;
+      }
+
+      // Outer frame
+      ctx.strokeStyle = '#1c2634';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, bw, bh);
+
+      // Vertical divider (fades in)
+      if (splitAlpha > 0) {
+        ctx.globalAlpha = splitAlpha;
+        ctx.strokeStyle = '#2a3648';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(bx + zoneW, by);
+        ctx.lineTo(bx + zoneW, by + bh);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+
+        // Zone labels
+        ctx.globalAlpha = splitAlpha;
+        ctx.font = '600 10px -apple-system, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#21c07a';
+        ctx.fillText('BID AUCTION', bidZone.x + 8, bidZone.y + 14);
+        ctx.fillStyle = '#5d6677';
+        ctx.font = '10px -apple-system, system-ui, sans-serif';
+        ctx.fillText('maker buys  ×  taker sells', bidZone.x + 8, bidZone.y + 28);
+        ctx.font = '600 10px -apple-system, system-ui, sans-serif';
+        ctx.fillStyle = '#f05d5e';
+        ctx.textAlign = 'right';
+        ctx.fillText('ASK AUCTION', askZone.x + askZone.w - 8, askZone.y + 14);
+        ctx.fillStyle = '#5d6677';
+        ctx.font = '10px -apple-system, system-ui, sans-serif';
+        ctx.fillText('maker sells  ×  taker buys', askZone.x + askZone.w - 8, askZone.y + 28);
+        ctx.globalAlpha = 1;
+      }
+
+      // Price axis — same scale across both zones
+      const priceMin = 0.142, priceMax = 0.164;
+      function yForPrice(p, zone) {
+        const z = zone || { y: by, h: bh };
+        return z.y + z.h - 16 - ((p - priceMin) / (priceMax - priceMin)) * (z.h - 32);
+      }
+
+      // Faint price grid (only in split phases)
+      if (splitAlpha > 0) {
+        ctx.globalAlpha = 0.6 * splitAlpha;
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        ctx.setLineDash([2, 3]);
+        for (let p = 0.145; p <= 0.162 + 0.0001; p += 0.005) {
+          const y = yForPrice(p);
+          ctx.beginPath(); ctx.moveTo(bx, y); ctx.lineTo(bx + bw, y); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
+
+      // Collect-phase time bar
+      if (phase === 'collect') {
+        const barY = by + bh + 8;
+        ctx.fillStyle = '#1c2634';
+        ctx.fillRect(bx, barY - 3, bw, 3);
+        ctx.fillStyle = '#2b7fff';
+        ctx.fillRect(bx, barY - 3, bw * localT, 3);
+      }
+
+      // Sorted lists within each auction
+      const bidOrders = STATE.orders.filter(o => o.auction === 'bid');
+      const askOrders = STATE.orders.filter(o => o.auction === 'ask');
+      const bidClear  = computeClearing(bidOrders);
+      const askClear  = computeClearing(askOrders);
+
+      // Subcolumn layout: within each zone, left subcol = "buy side" (maker for bid / taker for ask), right subcol = "sell side"
+      function targetFor(o) {
+        const zone = o.auction === 'bid' ? bidZone : askZone;
+        const isLeftSubcol = o.side === 'buy'; // buyers on left subcolumn in both zones
+        const subX = isLeftSubcol ? zone.x + zone.w * 0.30 : zone.x + zone.w * 0.70;
+        // y purely by price so makers visibly stack above/below takers
+        const y = yForPrice(o.price, zone);
+        return { x: subX, y };
+      }
+
+      // Draw orders
+      STATE.orders.forEach((o) => {
+        const zone = o.auction === 'bid' ? bidZone : askZone;
+        // Collect-phase "mixed" position: scattered in one shared window
+        const sharedX = bx + 24 + o.x * (bw - 48);
+        const sharedY = yForPrice(o.price);
+        const tgt = targetFor(o);
+
+        let px, py, appear = 1;
+        if (phase === 'collect') {
+          if (localT < o.arriveT) {
+            const fallProg = Math.max(0, (localT - (o.arriveT - 0.14)) / 0.14);
+            if (fallProg <= 0) return;
+            px = sharedX;
+            py = by - 18 + fallProg * (sharedY - (by - 18));
+            appear = fallProg;
+          } else {
+            px = sharedX; py = sharedY;
+          }
+        } else if (phase === 'close') {
+          const e = easeInOut(localT);
+          px = sharedX * (1 - e) + tgt.x * e;
+          py = sharedY * (1 - e) + tgt.y * e;
+        } else {
+          px = tgt.x; py = tgt.y;
+        }
+
+        // Color-code by SIDE (green buy / red sell), role glyph added on top
+        const color = o.side === 'buy' ? '#21c07a' : '#f05d5e';
+        const clear = o.auction === 'bid' ? bidClear : askClear;
+        const qualifies = clear && (o.side === 'buy' ? o.price >= clear.price : o.price <= clear.price);
+        const fadeOut = (phase === 'clear' && localT > 0.5 && !qualifies) ? 0.28 : 1;
+
+        ctx.globalAlpha = appear * fadeOut;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Role glyph: filled square for MAKER, hollow ring for TAKER
+        ctx.globalAlpha = appear * fadeOut;
+        if (o.role === 'maker') {
+          ctx.fillStyle = '#0e131b';
+          ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+        } else {
+          ctx.strokeStyle = '#0e131b';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.arc(px, py, 2, 0, Math.PI * 2); ctx.stroke();
+        }
+
+        // Halo on qualifying in clear phase
+        if (phase === 'clear' && localT > 0.4 && qualifies) {
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = 0.4 * Math.min(1, (localT - 0.4) / 0.2) * appear;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      });
+
+      // Draw clearing lines, one per auction
+      if (phase === 'clear') {
+        const appear = Math.min(1, localT / 0.3);
+        function drawLine(clear, zone, label) {
+          if (!clear) return;
+          const cy = yForPrice(clear.price, zone);
+          ctx.globalAlpha = appear;
+          ctx.strokeStyle = '#2b7fff';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(zone.x + 4, cy);
+          ctx.lineTo(zone.x + zone.w - 4, cy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#2b7fff';
+          ctx.font = '600 12px -apple-system, system-ui, sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText('$' + clear.price.toFixed(3) + ' ' + label, zone.x + zone.w - 8, cy - 5);
+          ctx.globalAlpha = 1;
+        }
+        drawLine(bidClear, bidZone, 'BID');
+        drawLine(askClear, askZone, 'ASK');
+      }
+
+      if (raw < CYCLE) {
+        requestAnimationFrame(draw);
+      } else {
+        playing = false;
+        if (replayBtn) replayBtn.style.display = '';
+      }
+    }
+
+    function easeInOut(t) { return t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t + 2, 2) / 2; }
+
+    if (replayBtn) {
+      replayBtn.addEventListener('click', () => {
+        replayBtn.style.display = 'none';
+        STATE.phase = null;
+        start = performance.now();
+        playing = true;
+        requestAnimationFrame(draw);
+      });
+    }
+
+    window.addEventListener('resize', () => { /* next draw refits */ });
+    requestAnimationFrame(draw);
+  })();
+
+  // =========================================================================
+  // SIMULATOR — two toggles (role + side), orders route to bid or ask auction,
+  // each auction clears independently with its own marginal pair.
+  // =========================================================================
+  (function simulator() {
+    const state = {
+      role: 'maker',
+      side: 'buy',
+      orders: [],
+      orderCounter: 0,
+      batchNo: 1,
+      batchStart: Date.now(),
+      batchDuration: 15000,
+      cleared: null, // { bid, ask }
+      running: true
+    };
+
+    const roleMaker = document.getElementById('roleMaker');
+    const roleTaker = document.getElementById('roleTaker');
+    const sideBuy = document.getElementById('sideBuy');
+    const sideSell = document.getElementById('sideSell');
+    const routeHint = document.getElementById('routeHint');
+    const inpAmount = document.getElementById('inpAmount');
+    const inpPrice = document.getElementById('inpPrice');
+    const btnAdd = document.getElementById('btnAdd');
+    const btnReset = document.getElementById('btnReset');
+    const btnPreset = document.getElementById('btnPreset');
+    const ordList = document.getElementById('ordList');
+    const batchStatus = document.getElementById('batchStatus');
+    const batchDot = document.getElementById('batchDot');
+    const countdown = document.getElementById('countdown');
+    const simBatchNo = document.getElementById('simBatchNo');
+    const clearingResult = document.getElementById('clearingResult');
+
+    const bookCanvas = document.getElementById('bookCanvas');
+
+    roleMaker.addEventListener('click', () => setRole('maker'));
+    roleTaker.addEventListener('click', () => setRole('taker'));
+    sideBuy.addEventListener('click', () => setSide('buy'));
+    sideSell.addEventListener('click', () => setSide('sell'));
+    btnAdd.addEventListener('click', addOrder);
+    btnReset.addEventListener('click', reset);
+    btnPreset.addEventListener('click', loadPreset);
+
+    function auctionFor(role, side) {
+      // BID: maker+buy OR taker+sell. ASK: maker+sell OR taker+buy.
+      if ((role === 'maker' && side === 'buy') || (role === 'taker' && side === 'sell')) return 'bid';
+      return 'ask';
+    }
+
+    function updateRouteHint() {
+      const auc = auctionFor(state.role, state.side);
+      if (auc === 'bid') {
+        routeHint.innerHTML = '<span class="rh-val bid">BID AUCTION</span><span class="rh-detail"> &middot; maker buys vs. taker sells</span>';
+      } else {
+        routeHint.innerHTML = '<span class="rh-val ask">ASK AUCTION</span><span class="rh-detail"> &middot; maker sells vs. taker buys</span>';
+      }
+    }
+
+    function setRole(r) {
+      state.role = r;
+      roleMaker.classList.toggle('active', r === 'maker');
+      roleTaker.classList.toggle('active', r === 'taker');
+      updateRouteHint();
+    }
+    function setSide(s) {
+      state.side = s;
+      sideBuy.classList.toggle('active', s === 'buy');
+      sideSell.classList.toggle('active', s === 'sell');
+      updateRouteHint();
+    }
+
+    function addOrder() {
+      if (!state.running) startNewBatch();
+      const amount = parseFloat(inpAmount.value);
+      const price = parseFloat(inpPrice.value);
+      if (!(amount > 0) || !(price > 0)) return;
+      state.orders.push({
+        id: ++state.orderCounter,
+        role: state.role,
+        side: state.side,
+        auction: auctionFor(state.role, state.side),
+        amount: amount,
+        price: price,
+        trader: 'You #' + state.orderCounter,
+        matched: null
+      });
+      render();
+    }
+
+    function reset() {
+      state.orders = [];
+      state.orderCounter = 0;
+      state.batchNo = 1;
+      state.cleared = null;
+      state.running = true;
+      state.batchStart = Date.now();
+      simBatchNo.textContent = 'Batch #' + state.batchNo;
+      render();
+    }
+
+    function mk(role, side, amt, price, trader) {
+      return {
+        id: ++state.orderCounter, role, side,
+        auction: auctionFor(role, side),
+        amount: amt, price, trader, matched: null
+      };
+    }
+
+    function loadPreset() {
+      // Balanced 12-order batch: 3 maker buys, 3 maker sells, 3 taker buys, 3 taker sells.
+      // Bid auction (maker-buy vs taker-sell) clears ~$0.153.
+      // Ask auction (maker-sell vs taker-buy) clears ~$0.157.
+      state.orders = [
+        // --- BID auction side ---
+        mk('maker', 'buy',  200, 0.156, 'MM-Alpha'),
+        mk('maker', 'buy',  150, 0.154, 'MM-Beta'),
+        mk('maker', 'buy',  120, 0.150, 'MM-Gamma'),
+        mk('taker', 'sell', 180, 0.148, 'Treasury'),
+        mk('taker', 'sell', 130, 0.152, 'Hedger'),
+        mk('taker', 'sell', 100, 0.157, 'Whale'), // out of money for bid
+        // --- ASK auction side ---
+        mk('maker', 'sell', 180, 0.156, 'MM-Alpha'),
+        mk('maker', 'sell', 150, 0.158, 'MM-Beta'),
+        mk('maker', 'sell', 120, 0.162, 'MM-Gamma'),
+        mk('taker', 'buy',  200, 0.160, 'Accumulator'),
+        mk('taker', 'buy',  140, 0.158, 'Retail'),
+        mk('taker', 'buy',  100, 0.153, 'Limit-bidder') // out of money for ask
+      ];
+      state.batchStart = Date.now();
+      state.running = true;
+      render();
+    }
+
+    function startNewBatch() {
+      state.batchNo++;
+      state.orders = state.orders.filter(o => o.matched === 'unmatched').map(o => ({ ...o, matched: null, filled: 0 }));
+      state.cleared = null;
+      state.running = true;
+      state.batchStart = Date.now();
+      simBatchNo.textContent = 'Batch #' + state.batchNo;
+      render();
+    }
+
+    // Run a single auction on a set of orders (already filtered to that auction).
+    // buyers are orders with side=='buy'; sellers with side=='sell'. Works for both bid and ask.
+    function runAuction(orders) {
+      const buys = orders.filter(o => o.side === 'buy').sort((a,b) => b.price - a.price || a.id - b.id);
+      const sells = orders.filter(o => o.side === 'sell').sort((a,b) => a.price - b.price || a.id - b.id);
+      if (buys.length === 0 || sells.length === 0) return null;
+
+      // Volume-weighted marginal-pair walk
+      let bi = 0, si = 0, lastBuy = null, lastSell = null;
+      let bRem = buys[0].amount, sRem = sells[0].amount;
+      while (bi < buys.length && si < sells.length && buys[bi].price >= sells[si].price) {
+        lastBuy = buys[bi]; lastSell = sells[si];
+        if (bRem <= sRem) {
+          sRem -= bRem; bi++;
+          if (bi < buys.length) bRem = buys[bi].amount;
+        } else {
+          bRem -= sRem; si++;
+          if (si < sells.length) sRem = sells[si].amount;
+        }
+      }
+      if (!lastBuy || !lastSell) return null;
+      const price = (lastBuy.price + lastSell.price) / 2;
+
+      // Fill qualifying orders pro-rata by size (simple: price-first, then proportional at clearing)
+      orders.forEach(o => { o.matched = null; o.filled = 0; });
+      const qualBuys = buys.filter(o => o.price >= price);
+      const qualSells = sells.filter(o => o.price <= price);
+      let bIdx = 0, sIdx = 0;
+      let bLeft = qualBuys[0] ? qualBuys[0].amount : 0;
+      let sLeft = qualSells[0] ? qualSells[0].amount : 0;
+      let totalVolume = 0;
+      while (bIdx < qualBuys.length && sIdx < qualSells.length) {
+        const fill = Math.min(bLeft, sLeft);
+        if (fill > 0) {
+          qualBuys[bIdx].filled = (qualBuys[bIdx].filled || 0) + fill;
+          qualSells[sIdx].filled = (qualSells[sIdx].filled || 0) + fill;
+          totalVolume += fill;
+          bLeft -= fill; sLeft -= fill;
+        }
+        if (bLeft === 0) { bIdx++; if (bIdx < qualBuys.length) bLeft = qualBuys[bIdx].amount; }
+        if (sLeft === 0) { sIdx++; if (sIdx < qualSells.length) sLeft = qualSells[sIdx].amount; }
+      }
+      orders.forEach(o => {
+        if (!o.filled) o.matched = 'unmatched';
+        else if (o.filled >= o.amount - 0.0001) o.matched = 'filled';
+        else o.matched = 'partial';
+      });
+
+      return { price, lastBuy, lastSell, totalVolume };
+    }
+
+    function computeAll() {
+      const bidOrders = state.orders.filter(o => o.auction === 'bid');
+      const askOrders = state.orders.filter(o => o.auction === 'ask');
+      const bid = runAuction(bidOrders);
+      const ask = runAuction(askOrders);
+      // Orders not in any auction (shouldn't happen) default to unmatched.
+      state.orders.forEach(o => { if (o.matched == null) o.matched = 'unmatched'; });
+      return { bid, ask };
+    }
+
+    function renderList() {
+      if (state.orders.length === 0) {
+        ordList.innerHTML = '<div style="color: var(--text-mute); font-family: var(--sans); text-align: center; padding: 1.2rem 0; font-size: 0.88rem;">No orders yet. Add a few, or load the sample batch.</div>';
+        return;
+      }
+      ordList.innerHTML = state.orders.map(o => {
+        let resText = '';
+        let cls = '';
+        const auctionClear = state.cleared ? state.cleared[o.auction] : null;
+        if (state.cleared) {
+          if (o.matched === 'filled' && auctionClear) {
+            resText = 'Filled ' + fmt(o.amount) + ' @ $' + auctionClear.price.toFixed(3); cls = 'matched';
+          } else if (o.matched === 'partial' && auctionClear) {
+            resText = 'Part ' + fmt(o.filled) + '/' + fmt(o.amount) + ' @ $' + auctionClear.price.toFixed(3); cls = 'matched';
+          } else {
+            resText = 'rolls to #' + (state.batchNo + 1); cls = 'unmatched';
+          }
+        }
+        return '<div class="ord ' + cls + '">' +
+          '<span class="tag ' + o.side + '">' + o.side.toUpperCase() + '</span>' +
+          '<span class="meta">' + fmt(o.amount) + ' @ $' + o.price.toFixed(3) +
+            '<span class="role ' + o.role + '">' + o.role.toUpperCase() + '</span>' +
+            '<span class="auc ' + o.auction + '">' + o.auction.toUpperCase() + '</span>' +
+            '<span class="tdr">' + o.trader + '</span>' +
+          '</span>' +
+          '<span class="res">' + resText + '</span>' +
+        '</div>';
+      }).join('');
+    }
+
+    function fmt(n) { return Number.isInteger(n) ? n.toString() : n.toFixed(2); }
+
+    // Render the two supply/demand curves stacked vertically in one canvas.
+    function renderBook() {
+      const { ctx, w, h } = fitCanvas(bookCanvas);
+      ctx.clearRect(0, 0, w, h);
+
+      if (state.orders.length === 0) {
+        ctx.fillStyle = '#5d6677';
+        ctx.font = '13px -apple-system, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Orders will appear here as you submit them', w/2, h/2);
+        return;
+      }
+
+      // Split canvas vertically: top half = bid auction, bottom half = ask auction
+      const gap = 10;
+      const halfH = (h - gap) / 2;
+      drawAuctionPanel(ctx, 0, 0, w, halfH, 'bid');
+      drawAuctionPanel(ctx, 0, halfH + gap, w, halfH, 'ask');
+    }
+
+    function drawAuctionPanel(ctx, x0, y0, w, h, aucKey) {
+      const orders = state.orders.filter(o => o.auction === aucKey);
+      const cleared = state.cleared ? state.cleared[aucKey] : null;
+      const accent = aucKey === 'bid' ? '#21c07a' : '#f05d5e';
+      const label = aucKey === 'bid' ? 'BID AUCTION' : 'ASK AUCTION';
+      const subLabel = aucKey === 'bid' ? 'maker buys × taker sells' : 'maker sells × taker buys';
+
+      // Panel frame
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = aucKey === 'bid' ? 'rgba(33,192,122,0.04)' : 'rgba(240,93,94,0.04)';
+      ctx.fillRect(x0, y0, w, h);
+      ctx.strokeStyle = aucKey === 'bid' ? 'rgba(33,192,122,0.35)' : 'rgba(240,93,94,0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1);
+
+      // Header
+      ctx.fillStyle = accent;
+      ctx.font = '600 10px -apple-system, system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, x0 + 10, y0 + 14);
+      ctx.fillStyle = '#5d6677';
+      ctx.font = '10px -apple-system, system-ui, sans-serif';
+      ctx.fillText(subLabel, x0 + 10, y0 + 28);
+
+      if (orders.length === 0) {
+        ctx.fillStyle = '#5d6677';
+        ctx.font = '11px -apple-system, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('no orders in this auction yet', x0 + w / 2, y0 + h / 2 + 4);
+        return;
+      }
+
+      const buys = orders.filter(o => o.side === 'buy').sort((a,b) => b.price - a.price);
+      const sells = orders.filter(o => o.side === 'sell').sort((a,b) => a.price - b.price);
+
+      // Price range for this auction
+      const allPrices = orders.map(o => o.price);
+      let pMin = Math.min(...allPrices) - 0.003;
+      let pMax = Math.max(...allPrices) + 0.003;
+      if (pMax - pMin < 0.008) { pMin -= 0.004; pMax += 0.004; }
+
+      const padL = 48, padR = 12, padT = 34, padB = 20;
+      const pw = w - padL - padR, ph = h - padT - padB;
+      function xForPrice(p) { return x0 + padL + ((p - pMin) / (pMax - pMin)) * pw; }
+
+      // Grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+      ctx.setLineDash([2, 3]);
+      const steps = 5;
+      const priceStep = (pMax - pMin) / steps;
+      for (let i = 0; i <= steps; i++) {
+        const p = pMin + priceStep * i;
+        const x = xForPrice(p);
+        ctx.beginPath(); ctx.moveTo(x, y0 + padT); ctx.lineTo(x, y0 + padT + ph); ctx.stroke();
+        ctx.fillStyle = '#5d6677';
+        ctx.font = '9px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('$' + p.toFixed(3), x, y0 + padT + ph + 12);
+      }
+      ctx.setLineDash([]);
+
+      // Cumulative demand / supply curves
+      const allLevels = Array.from(new Set([...buys.map(o => o.price), ...sells.map(o => o.price)])).sort((a, b) => a - b);
+      let maxVol = 0;
+      const demandPts = [], supplyPts = [];
+      allLevels.forEach(p => {
+        const d = buys.filter(o => o.price >= p).reduce((s, o) => s + o.amount, 0);
+        const s = sells.filter(o => o.price <= p).reduce((s, o) => s + o.amount, 0);
+        demandPts.push({ p, v: d });
+        supplyPts.push({ p, v: s });
+        if (d > maxVol) maxVol = d;
+        if (s > maxVol) maxVol = s;
+      });
+      if (maxVol === 0) maxVol = 1;
+      function yForVol(v) { return y0 + padT + ph - (v / maxVol) * ph; }
+
+      // vol label
+      ctx.fillStyle = '#5d6677';
+      ctx.font = '9px ui-monospace, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('vol', x0 + 6, y0 + padT + 2);
+
+      function drawCurve(pts, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        pts.forEach((pt, i) => {
+          const x = xForPrice(pt.p), y = yForVol(pt.v);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.fillStyle = color;
+        pts.forEach(pt => {
+          const x = xForPrice(pt.p), y = yForVol(pt.v);
+          ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI*2); ctx.fill();
+        });
+      }
+      if (demandPts.length > 0) drawCurve(demandPts, '#21c07a');
+      if (supplyPts.length > 0) drawCurve(supplyPts, '#f05d5e');
+
+      // Curve labels
+      if (demandPts.length > 0) {
+        const end = demandPts[0];
+        ctx.fillStyle = '#21c07a';
+        ctx.font = '600 10px -apple-system, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('Demand', xForPrice(end.p) + 4, yForVol(end.v) - 4);
+      }
+      if (supplyPts.length > 0) {
+        const end = supplyPts[supplyPts.length - 1];
+        ctx.fillStyle = '#f05d5e';
+        ctx.font = '600 10px -apple-system, system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('Supply', xForPrice(end.p) - 4, yForVol(end.v) - 4);
+      }
+
+      // Clearing line
+      if (cleared) {
+        const x = xForPrice(cleared.price);
+        ctx.strokeStyle = '#2b7fff';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath(); ctx.moveTo(x, y0 + padT); ctx.lineTo(x, y0 + padT + ph); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#2b7fff';
+        ctx.font = '600 11px -apple-system, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('$' + cleared.price.toFixed(3), x, y0 + padT - 3);
+      }
+    }
+
+    function renderCountdown() {
+      if (!state.running) {
+        batchDot.classList.remove('live');
+        const c = state.cleared;
+        if (c && (c.bid || c.ask)) {
+          const parts = [];
+          if (c.bid) parts.push('Bid $' + c.bid.price.toFixed(3));
+          else parts.push('Bid —');
+          if (c.ask) parts.push('Ask $' + c.ask.price.toFixed(3));
+          else parts.push('Ask —');
+          batchStatus.textContent = 'Batch #' + state.batchNo + ' cleared · ' + parts.join(' / ');
+        } else {
+          batchStatus.textContent = 'Batch #' + state.batchNo + ' closed — no matches';
+        }
+        countdown.textContent = 'Submit to start #' + (state.batchNo + 1);
+        return;
+      }
+      batchDot.classList.add('live');
+      const elapsed = Date.now() - state.batchStart;
+      const remaining = Math.max(0, state.batchDuration - elapsed);
+      if (remaining === 0) { closeBatch(); return; }
+      batchStatus.textContent = state.orders.length > 0 ? 'Batch forming (' + state.orders.length + ' orders)' : 'Batch forming';
+      countdown.textContent = (remaining / 1000).toFixed(1) + 's';
+    }
+
+    function closeBatch() {
+      state.running = false;
+      const results = computeAll();
+      state.cleared = results;
+
+      clearingResult.style.display = 'grid';
+
+      // BID side
+      const bid = results.bid;
+      const bidFillCount = state.orders.filter(o => o.auction === 'bid' && (o.matched === 'filled' || o.matched === 'partial')).length;
+      const bidRolled = state.orders.filter(o => o.auction === 'bid' && o.matched === 'unmatched').length;
+      if (bid) {
+        document.getElementById('bidPrice').textContent = '$' + bid.price.toFixed(3);
+        document.getElementById('bidMarginalBuy').textContent = bid.lastBuy.trader + ' @ $' + bid.lastBuy.price.toFixed(3);
+        document.getElementById('bidMarginalSell').textContent = bid.lastSell.trader + ' @ $' + bid.lastSell.price.toFixed(3);
+        document.getElementById('bidVol').textContent = fmt(bid.totalVolume) + ' CC · ' + bidFillCount + ' fill' + (bidFillCount === 1 ? '' : 's');
+        document.getElementById('bidRolled').textContent = String(bidRolled);
+        document.getElementById('bidSub').textContent = 'Midpoint: ($' + bid.lastBuy.price.toFixed(3) + ' + $' + bid.lastSell.price.toFixed(3) + ') / 2';
+      } else {
+        document.getElementById('bidPrice').textContent = '—';
+        document.getElementById('bidMarginalBuy').textContent = '—';
+        document.getElementById('bidMarginalSell').textContent = '—';
+        document.getElementById('bidVol').textContent = '0';
+        const bidTotal = state.orders.filter(o => o.auction === 'bid').length;
+        document.getElementById('bidRolled').textContent = String(bidTotal);
+        document.getElementById('bidSub').textContent = 'No crossing — needs both a maker buy and a taker sell.';
+      }
+
+      // ASK side
+      const ask = results.ask;
+      const askFillCount = state.orders.filter(o => o.auction === 'ask' && (o.matched === 'filled' || o.matched === 'partial')).length;
+      const askRolled = state.orders.filter(o => o.auction === 'ask' && o.matched === 'unmatched').length;
+      if (ask) {
+        document.getElementById('askPrice').textContent = '$' + ask.price.toFixed(3);
+        document.getElementById('askMarginalSell').textContent = ask.lastSell.trader + ' @ $' + ask.lastSell.price.toFixed(3);
+        document.getElementById('askMarginalBuy').textContent = ask.lastBuy.trader + ' @ $' + ask.lastBuy.price.toFixed(3);
+        document.getElementById('askVol').textContent = fmt(ask.totalVolume) + ' CC · ' + askFillCount + ' fill' + (askFillCount === 1 ? '' : 's');
+        document.getElementById('askRolled').textContent = String(askRolled);
+        document.getElementById('askSub').textContent = 'Midpoint: ($' + ask.lastBuy.price.toFixed(3) + ' + $' + ask.lastSell.price.toFixed(3) + ') / 2';
+      } else {
+        document.getElementById('askPrice').textContent = '—';
+        document.getElementById('askMarginalSell').textContent = '—';
+        document.getElementById('askMarginalBuy').textContent = '—';
+        document.getElementById('askVol').textContent = '0';
+        const askTotal = state.orders.filter(o => o.auction === 'ask').length;
+        document.getElementById('askRolled').textContent = String(askTotal);
+        document.getElementById('askSub').textContent = 'No crossing — needs both a maker sell and a taker buy.';
+      }
+
+      render();
+    }
+
+    function render() {
+      renderList();
+      renderBook();
+      renderCountdown();
+      simBatchNo.textContent = 'Batch #' + state.batchNo;
+    }
+
+    setInterval(() => { if (state.running) renderCountdown(); }, 100);
+
+    updateRouteHint();
+    render();
+    window.addEventListener('resize', () => renderBook());
+  })();
+
+  // =========================================================================
+  // WORKED EXAMPLE
+  // =========================================================================
+  (function workedExample() {
+    const buyers = [
+      { name: 'Alice', amt: 200, price: 0.158, t: '+3s' },
+      { name: 'Bob',   amt: 150, price: 0.152, t: '+8s' },
+      { name: 'Carol', amt: 100, price: 0.144, t: '+15s' }
+    ];
+    const sellers = [
+      { name: 'Dave',  amt: 120, price: 0.142, t: '+5s' },
+      { name: 'Eve',   amt: 180, price: 0.148, t: '+12s' },
+      { name: 'Frank', amt: 100, price: 0.156, t: '+22s' }
+    ];
+
+    const steps = [
+      {
+        name: 'Orders arrive',
+        narrative: 'Six traders submit orders during the batch window. Three buyers, three sellers, various prices. <strong>Funds lock the moment each order is submitted.</strong> Alice locks 31.60 USDCx (200 × $0.158), Dave locks 120 CC, and so on.',
+        showClearing: false,
+        buyerState: (o, i) => ({ hi: false, dim: false, res: '' }),
+        sellerState: (o, i) => ({ hi: false, dim: false, res: '' })
+      },
+      {
+        name: 'Batch closes, sort both sides',
+        narrative: 'When the window closes, the engine sorts buyers <strong>high to low</strong> and sellers <strong>low to high</strong>. Price priority matters. Submission time within the window is irrelevant.',
+        showClearing: false,
+        buyerState: (o, i) => ({ hi: false, dim: false, res: '' }),
+        sellerState: (o, i) => ({ hi: false, dim: false, res: '' })
+      },
+      {
+        name: 'Walk to find the marginal pair',
+        narrative: 'Pair the top buyer with the top seller, then walk down both sides. Alice $0.158 ≥ Dave $0.142 ✓. Bob $0.152 ≥ Eve $0.148 ✓. Carol $0.144 ≥ Frank $0.156 ✗. The walk stops. The last crossing pair is <strong>Bob + Eve</strong>.',
+        showClearing: false,
+        buyerState: (o, i) => ({ hi: o.name === 'Bob', dim: false, res: '' }),
+        sellerState: (o, i) => ({ hi: o.name === 'Eve', dim: false, res: '' })
+      },
+      {
+        name: 'Clearing price lands in the crossing range',
+        narrative: 'Any price in [$0.148, $0.152] maximizes matched volume (300 CC). For this illustration we show <strong>$0.150</strong> (midpoint of the marginal pair). In production, DFBA lands the clearing price at a marginal maker\'s order, typically giving the taker side price improvement. Every trade in this batch settles at one price. Individual limits only gate who qualifies.',
+        showClearing: true,
+        buyerState: (o, i) => ({ hi: o.name === 'Bob', dim: false, res: '' }),
+        sellerState: (o, i) => ({ hi: o.name === 'Eve', dim: false, res: '' })
+      },
+      {
+        name: 'Who qualifies at $0.150?',
+        narrative: 'Buyers need limit ≥ clearing. <strong>Alice ($0.158) and Bob ($0.152) qualify.</strong> Carol ($0.144) sits out, her limit is below clearing. Sellers need limit ≤ clearing. <strong>Dave ($0.142) and Eve ($0.148) qualify.</strong> Frank ($0.156) sits out, his limit is above clearing.',
+        showClearing: true,
+        buyerState: (o) => (o.name === 'Alice' || o.name === 'Bob') ? { hi: false, dim: false, res: 'qualifies' } : { hi: false, dim: true, res: 'rolls over' },
+        sellerState: (o) => (o.name === 'Dave' || o.name === 'Eve') ? { hi: false, dim: false, res: 'qualifies' } : { hi: false, dim: true, res: 'rolls over' }
+      },
+      {
+        name: 'Allocate and settle',
+        narrative: 'Qualifying demand: Alice 200 + Bob 150 = 350 CC. Qualifying supply: Dave 120 + Eve 180 = 300 CC. Supply is the binding constraint, so <strong>300 CC clears</strong>. Price priority gives Alice (higher limit) first claim: Alice fills 200 of 200. Bob fills 100 of 150, with 50 rolling over to the next batch. Dave and Eve both fill in full. Everyone pays or receives the same $0.150.',
+        showClearing: true,
+        buyerState: (o) => {
+          if (o.name === 'Alice') return { hi: false, dim: false, res: '200 filled @ $0.150 · match' };
+          if (o.name === 'Bob')   return { hi: false, dim: false, res: '100 of 150 @ $0.150 · partial' };
+          return { hi: false, dim: true, res: 'rolls over' };
+        },
+        sellerState: (o) => {
+          if (o.name === 'Dave') return { hi: false, dim: false, res: '120 filled @ $0.150 · match' };
+          if (o.name === 'Eve')  return { hi: false, dim: false, res: '180 filled @ $0.150 · match' };
+          return { hi: false, dim: true, res: 'rolls over' };
+        }
+      }
+    ];
+
+    let idx = 0;
+
+    const elStep = document.getElementById('weStep');
+    const elStepName = document.getElementById('weStepName');
+    const elNarr = document.getElementById('weNarrative');
+    const elBuyers = document.getElementById('weBuyers');
+    const elSellers = document.getElementById('weSellers');
+    const elClearing = document.getElementById('weClearing');
+    const elPrev = document.getElementById('wePrev');
+    const elNext = document.getElementById('weNext');
+    const elDots = document.getElementById('weDots');
+
+    // Build dots
+    for (let i = 0; i < steps.length; i++) {
+      const d = document.createElement('div');
+      d.className = 'step-dot';
+      elDots.appendChild(d);
+    }
+
+    function render() {
+      const s = steps[idx];
+      elStep.textContent = idx + 1;
+      elStepName.textContent = s.name;
+      elNarr.innerHTML = s.narrative;
+      elClearing.classList.toggle('show', s.showClearing);
+
+      [...elDots.children].forEach((d, i) => {
+        d.classList.toggle('active', i === idx);
+        d.classList.toggle('done', i < idx);
+      });
+
+      elPrev.disabled = idx === 0;
+      elNext.disabled = idx === steps.length - 1;
+      elNext.textContent = idx === steps.length - 1 ? 'Done' : 'Next →';
+
+      function rowHTML(o, state, side) {
+        const cls = [
+          'we-row',
+          state.hi ? 'hi' : '',
+          state.dim ? 'dim' : '',
+          state.res.includes('partial') ? 'match-partial' :
+          state.res.includes('match') || state.res.includes('qualifies') || state.res.includes('filled') ? 'match-yes' :
+          state.res.includes('rolls') || state.res.includes('sits out') ? 'match-roll' :
+          state.res ? 'match-no' : ''
+        ].filter(Boolean).join(' ');
+        return '<div class="' + cls + '">' +
+          '<span class="name">' + o.name + ' <span style="color: var(--text-mute); font-size: 0.78rem;">' + o.t + '</span></span>' +
+          '<span class="amt">' + o.amt + ' CC</span>' +
+          '<span class="px">$' + o.price.toFixed(3) + '</span>' +
+          (state.res ? '<div class="res" style="grid-column: 1/-1; font-size: 0.78rem; margin-top: 2px;">' + state.res + '</div>' : '') +
+        '</div>';
+      }
+
+      elBuyers.innerHTML = buyers.map((o, i) => rowHTML(o, s.buyerState(o, i), 'buy')).join('');
+      elSellers.innerHTML = sellers.map((o, i) => rowHTML(o, s.sellerState(o, i), 'sell')).join('');
+    }
+
+    elPrev.addEventListener('click', () => { if (idx > 0) { idx--; render(); } });
+    elNext.addEventListener('click', () => { if (idx < steps.length - 1) { idx++; render(); } });
+
+    render();
+  })();
+
+  // =========================================================================
+  // FAQ accordion
+  // =========================================================================
+  document.querySelectorAll('.faq-item').forEach(item => {
+    const q = item.querySelector('.faq-q');
+    q.addEventListener('click', () => {
+      item.classList.toggle('open');
+    });
+  });
+
+})();
+</script>
+
+</body>
+</html>

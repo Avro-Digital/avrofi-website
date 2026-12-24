@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 48" fill="none">
+  <circle cx="24" cy="24" r="23" stroke="#111827" stroke-width="1.5" fill="none"/>
+  <path d="M20 11L10 34H30L20 11Z" fill="#111827"/>
+  <path d="M29 18L22 34H36L29 18Z" fill="#111827"/>
+  <text x="58" y="24" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="600" fill="#111827" letter-spacing="0.5">AVRO</text>
+  <text x="58" y="40" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="9" font-weight="500" fill="#6B7280" letter-spacing="2">DIGITAL GROUP</text>
+</svg>
